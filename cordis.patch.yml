@@ -1,8 +1,10 @@
 # @liuiis/dsh-on-demand-tools — default bundle layer.
 #
-# Safe defaults: the plugin is enabled, but NOTHING is hidden until you configure
-# `dormant` (glob rules) or check tools in the sidebar panel. With `dormant` empty
-# the tool table is identical to not installing the plugin (apart from 3 meta tools).
+# Safe defaults: the plugin is enabled, but nothing present at the first tool-table
+# snapshot is hidden until you configure `dormant` (glob rules) or check tools in the
+# sidebar panel. Tools that appear mid-session and are not explicitly pinned are
+# still kept dormant. With `dormant` empty, the initial tool table matches not
+# installing the plugin (apart from 3 meta tools).
 #
 # Put your overrides in the profile's cordis.patch.yml (same `id: on-demand-tools`),
 # or use the sidebar panel to pick resident / dormant tools and save.
@@ -54,5 +56,5 @@
         # Presets that bring their own tool root (skip installing ours for them).
         skipPresets:
           - ptc
-        # Max characters returned to the model by one run_tool call / batch (default 8000).
-        maxResultChars: 8000
+        # Max characters of body text per run_tool page; banners/separators/cursor are extra (default 16000).
+        maxResultChars: 16000

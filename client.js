@@ -6,7 +6,7 @@
  * 数据/写入：GET /api/dsh-on-demand-tools/info、POST /api/dsh-on-demand-tools/save。不 import 宿主 Client 包；只用主题 token。
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-on-demand-tools',
+  id: '@liuiis/dsh-on-demand-tools',
   factory(require) {
     const React = require('react')
     const h = React.createElement

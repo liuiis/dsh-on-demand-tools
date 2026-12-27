@@ -12,7 +12,7 @@
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
-  "description": "On-demand tool exposure for DeepSeek Harness: keeps the declared tool table fixed (prompt-cache friendly) while dormant tools stay callable through list_tools / describe_tool / run_tool; a sidebar panel lists tools by category and writes resident/dormant choices back to cordis.patch.yml.",
+  "description": "On-demand tool exposure for DeepSeek Harness: keeps the declared tool table stable (prompt-cache friendly) while dormant tools stay callable through list_tools / describe_tool / run_tool; a sidebar panel lists allowed tools by category and writes resident/dormant choices back to cordis.patch.yml.",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -36,7 +36,7 @@
     "url": "https://github.com/liuiis/dsh-on-demand-tools/issues"
   },
   "scripts": {
-    "test": "node test/root.test.mjs && node test/execute-path.test.mjs && node test/features.test.mjs && node test/snapshot.test.mjs && node test/newcomer.test.mjs && node test/routes.test.mjs && node test/meta-tools.test.mjs"
+    "test": "node test/root.test.mjs && node test/execute-path.test.mjs && node test/features.test.mjs && node test/snapshot.test.mjs && node test/newcomer.test.mjs && node test/routes.test.mjs && node test/meta-tools.test.mjs && node test/directory-freeze.test.mjs && node test/allow-filter.test.mjs"
   },
   "files": [
     "index.js",
@@ -45,6 +45,7 @@
     "locale/*.json",
     "cordis.patch.yml",
     "README.md",
+    "README.en.md",
     "CHANGELOG.md",
     "LICENSE"
   ],

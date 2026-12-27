@@ -1,20 +1,24 @@
 /**
- * dsh-on-demand-tools — 按需暴露工具（三全：不改变声明集 / 不破缓存 / 可按需加载执行）
+ * dsh-on-demand-tools — 按需暴露工具（减少声明集变化 / 提高前缀稳定性 / 可按需加载执行）
  *
  * 原理：装一个自定义 tool root，把 `getAll` 与 `get` 的过滤分开。
- *   getAll(scope) → 过滤掉 dormrant 工具  → 模型看不到 → 声明集固定 → 前缀稳定
+ *   getAll(scope) → 过滤掉 dormant 工具  → 模型看不到 → 声明集在会话内稳定 → 前缀更稳
  *   get(name)     → 不过滤（除非 allow 限制）→ ctx.tools.execute 能解析到 → 走原生管线执行
  *
  * 与官方 `@deepseek-ai/dsh-tool-registry-native` 的 `allow` 语义对齐：
  *   allow 未配置 → 不限制；配置为数组 → 只有列出的名字能被声明、也只能被调用。
  *
- * 默认安全：`dormant` 默认为空 → 不隐藏任何工具 → 行为与不装本插件完全一致。
+ * 默认安全：`dormant` 默认为空 → 不隐藏首次构建工具表时已有的工具；
+ * 会话中途新增且未列入 `pinned` 的工具仍会自动休眠。
  */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 
+// Cordis 插件名（宿主按 Loader entry 的模块路径加载，此名不是解析名）。
+// 注意：浏览器半体 client.js 里 __ModuleLoader__.load 的 id 必须等于 package.json 的 name
+// （现为 @liuiis/dsh-on-demand-tools），否则侧栏面板不会注册/显示。
 export const name = 'dsh-on-demand-tools'
 export const inject = ['tools', 'systemPrompt']
 
@@ -165,7 +169,8 @@ function toArray(list) {
 /**
  * 构造自定义 root。
  * @param options.allowSet - Set<string> | null；非 null 时只有这些名字可声明可调用
- * @param options.isResident - (name) => boolean；true 表示不在声明集里（休眠）
+ * @param options.isResident - (name) => boolean；true 表示常驻可声明，false 表示休眠
+ * @param options.beforeDeclare - (scope) => void；每次 getAll 前调用，用于首次声明时冻结快照
  * @param options.onLog - (event, data) => void
  * @returns { register, include, get, getAll, resolveAll }
  */
@@ -173,6 +178,7 @@ export function createFilterRoot(options = {}) {
   const allowSet = options.allowSet instanceof Set ? options.allowSet : null
   const isResident = typeof options.isResident === 'function' ? options.isResident : () => true
   const onLog = typeof options.onLog === 'function' ? options.onLog : () => {}
+  const beforeDeclare = typeof options.beforeDeclare === 'function' ? options.beforeDeclare : null
 
   const own = new Map()
   const sources = []
@@ -244,6 +250,7 @@ export function createFilterRoot(options = {}) {
     },
     /** 声明侧：模型只看到这一份。 */
     getAll(scope) {
+      if (beforeDeclare) beforeDeclare(scope)
       return [...resolveAll(scope).values()].filter(
         (tool) => (allowSet === null || allowSet.has(tool.name)) && isResident(tool.name, scope),
       )
@@ -504,6 +511,7 @@ export function apply(ctx, config = {}) {
   const maxBatch = Number.isFinite(config.maxBatch) && config.maxBatch > 0 ? Math.floor(config.maxBatch) : DEFAULT_MAX_BATCH
 
   const pinnedSet = new Set(pinned)
+  const isAllowed = (name) => allowSet === null || allowSet.has(name)
 
   /**
    * 当前是否算"常驻可声明"。
@@ -561,13 +569,13 @@ export function apply(ctx, config = {}) {
       return
     }
     try {
-      const root = createFilterRoot({ allowSet, isResident, onLog: log })
+      const root = createFilterRoot({ allowSet, isResident, onLog: log, beforeDeclare: ensureSnapshot })
       const dispose = agent.ctx.tools.setRoot(root)
       installed.set(agent.id, { root, dispose: typeof dispose === 'function' ? dispose : null, agent })
       const all = root.resolveAll(agent)
       // 安装瞬间**不要**记录 total/declared：此刻其它插件的工具、本插件元工具可能还没注册完，
-      // 此刻记录的计数不稳定；准确口径改由首次构建工具表时的 root-snapshot 记录（见 maybeLogSnapshot），tools-changed 也会记稳定值。
-      const dormantNames = [...all.keys()].filter((n) => !isResident(n) && !(allowSet !== null && !allowSet.has(n)))
+      // 此刻记录的计数不稳定；准确口径改由首次构建工具表时的 root-snapshot 记录（见 ensureSnapshot），tools-changed 也会记稳定值。
+      const dormantNames = [...all.keys()].filter((n) => isAllowed(n) && !isResident(n))
       log('root-installed', { source, id: agent.id, allowLimited: allowSet !== null, dormantCount: dormantNames.length })
     } catch (error) {
       // fail-open：保持原 root，不影响可用性；若只是暂时被占用（例如旧插件残留），做有界重试
@@ -624,16 +632,21 @@ export function apply(ctx, config = {}) {
 
   function declaredNamesFor(agent) {
     try {
+      const root = agent ? rootFor(agent) : null
+      if (root) {
+        const all = root.resolveAll(agent)
+        return new Set([...all.keys()].filter((n) => isAllowed(n) && isResident(n, agent)))
+      }
       return new Set(toArray(ctx.tools.getAll(agent)).map((t) => t.name))
     } catch {
       return new Set()
     }
   }
 
-  // 首次为某 agent 真正构建工具表时，记录一次**准确**口径（安装瞬间工具可能尚未注册全）。
-  const snapshotted = new Set()
-  function maybeLogSnapshot(agent) {
-    if (!agent || !agent.id || snapshotted.has(agent.id)) return
+  // 首次为某 agent 真正构建工具表时冻结工具名并记录准确口径。
+  // 只由 root.getAll 的 beforeDeclare 触发，不依赖 directory、list_tools 或 tools/change。
+  function ensureSnapshot(agent) {
+    if (!agent || !agent.id || frozenNames.has(agent.id)) return
     // 若该 agent 中途切到了 skipPresets（如 ptc），及时释放 root，把控制权交还给对应 preset 的 root。
     const preset = presetIdFor(agent)
     if (preset && skipPresets.has(preset)) {
@@ -647,11 +660,17 @@ export function apply(ctx, config = {}) {
     if (!root) return
     try {
       const all = root.resolveAll(agent)
-      const declared = declaredNamesFor(agent)
-      const dormantCount = [...all.keys()].filter((n) => !declared.has(n)).length
-      snapshotted.add(agent.id)
-      frozenNames.set(agent.id, new Set(all.keys()))
-      log('root-snapshot', { id: agent.id, total: all.size, declared: declared.size, dormant: dormantCount })
+      const names = new Set(all.keys())
+      frozenNames.set(agent.id, names)
+      const allowedNames = [...names].filter(isAllowed)
+      const declaredCount = allowedNames.filter((n) => isResident(n, agent)).length
+      log('root-snapshot', {
+        id: agent.id,
+        total: names.size,
+        declared: declaredCount,
+        dormant: allowedNames.length - declaredCount,
+        blocked: names.size - allowedNames.length,
+      })
     } catch {
       /* 仅日志，失败不影响会话 */
     }
@@ -663,8 +682,8 @@ export function apply(ctx, config = {}) {
     {
       name: 'list_tools',
       description:
-        '列出或搜索工具。常驻工具标 [常驻·直接调用]，休眠工具标 [休眠]。'
-        + '不带参数返回全部工具名与标记；带 query 按名字/描述搜索。常驻工具直接调用，不要用 describe_tool 或 run_tool。',
+        '列出或搜索可用的非元工具（受 allow 白名单限制）。常驻工具标 [常驻·直接调用]，休眠工具标 [休眠]。'
+        + '不带参数返回全部可用工具名与标记；带 query 按名字/描述搜索。常驻工具直接调用，不要用 describe_tool 或 run_tool。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -680,7 +699,6 @@ export function apply(ctx, config = {}) {
         const q = String(args.query || '').toLowerCase().trim()
         const limit = Number.isFinite(args.limit) && args.limit > 0 ? Math.floor(args.limit) : 60
         const all0 = allToolsFor(agent)
-        maybeLogSnapshot(agent)
         // 诊断：确认 args 解析与 root 是否命中
         log('list-tools', {
           id: agent && agent.id,
@@ -691,7 +709,7 @@ export function apply(ctx, config = {}) {
           limit,
           query: q,
         })
-        const all = all0.filter((t) => !META_TOOLS.includes(t.name))
+        const all = all0.filter((t) => isAllowed(t.name) && !META_TOOLS.includes(t.name))
         const declared = declaredNamesFor(agent)
         const matched = q
           ? all.filter(
@@ -725,6 +743,7 @@ export function apply(ctx, config = {}) {
         const target = String(args.name || '')
         if (!target) throw new Error('必须提供 name')
         const id = agent && agent.id
+        if (!isAllowed(target)) throw new Error(`工具 "${target}" 不在 allow 白名单内，不可调用。`)
         if (agent && declaredNamesFor(agent).has(target)) {
           log('describe-resident', { id, target })
           return { text: `工具 "${target}" 已在工具表中（常驻），直接调用即可；不返回 schema。` }
@@ -811,6 +830,10 @@ export function apply(ctx, config = {}) {
           if (META_TOOLS.includes(target)) {
             log('call-rejected', { target, id, reason: 'meta-target' })
             throw new Error(`不要用 run_tool 调用元工具 "${target}"，直接调用它。`)
+          }
+          if (!isAllowed(target)) {
+            log('call-rejected', { target, id, reason: 'not-allowed' })
+            throw new Error(`工具 "${target}" 不在 allow 白名单内，不可调用。`)
           }
           if (declaredNow) log('declared-detour', { target, id })
           const inner = parseInner(rawInner)
@@ -901,19 +924,22 @@ export function apply(ctx, config = {}) {
         text: ({ scope }) => {
           const agent = scope
           if (!agent) return ''
-          maybeLogSnapshot(agent)
           const cacheKey = agent.id || '(anonymous)'
           const frozen = frozenDirectory.get(cacheKey)
           if (frozen !== undefined) return frozen
           const all = allToolsFor(agent)
           const declared = declaredNamesFor(agent)
-          const dormant = all.filter((t) => !META_TOOLS.includes(t.name) && !declared.has(t.name))
-          if (dormant.length === 0) return ''
+          const dormant = all.filter((t) => isAllowed(t.name) && !META_TOOLS.includes(t.name) && !declared.has(t.name))
+          if (dormant.length === 0) {
+            frozenDirectory.set(cacheKey, '')
+            log('directory-frozen', { id: agent.id, dormant: 0, chars: 0 })
+            return ''
+          }
           const lines = [
             '## Tools on demand (Dormant tools)',
             'The tool table declared for this session is fixed. The tools below are **not in the table but are callable**, in any directory or task — **no need to switch or distinguish scenarios**.',
             'When a capability you need is not in the current table, do not give up or use a worse substitute. Discover and call it on demand (these run through the native pipeline: approval, sandbox, timeout and cancellation apply as usual):',
-            '1. Search: `list_tools({ query })` searches all tools by keyword. `[休眠]` tools need this discovery; `[常驻·直接调用]` tools are already directly callable.',
+            '1. Search: `list_tools({ query })` searches all allowed non-meta tools by keyword. `[休眠]` tools need this discovery; `[常驻·直接调用]` tools are already directly callable.',
             '2. Inspect: `describe_tool({ name })` returns the compact parameter schema for dormant tools only. For resident tools, use the schema already in your tool table; do not call `describe_tool` on them.',
             '3. Execute: `run_tool({ name, arguments })` for dormant tools. Call resident tools directly; `run_tool` still accepts them but adds a reminder. Arguments are validated against the schema first; missing-required or wrong-type arguments fail fast with a clear message.',
             `4. Batch: \`run_tool({ calls: [{ name, arguments }, ...] })\` (<=${maxBatch}, sequential, per-item results).`,
@@ -946,7 +972,7 @@ export function apply(ctx, config = {}) {
         const handler = async (invocation) => {
             const agent = invocation && invocation.agent
             const preset = agent ? (presetIdFor(agent) || '(未绑定)') : '(无会话)'
-            const all = agent ? allToolsFor(agent) : []
+            const all = agent ? allToolsFor(agent).filter((t) => isAllowed(t.name)) : []
             const declared = agent ? declaredNamesFor(agent) : new Set()
             const residentAll = [...declared].sort()
             const residentBusiness = residentAll.filter((n) => !META_TOOLS.includes(n))
@@ -1066,7 +1092,7 @@ export function apply(ctx, config = {}) {
         for (const rec of installed.values()) latest = rec
         if (latest && latest.root && latest.agent) {
           const agent = latest.agent
-          const allNames = [...latest.root.resolveAll(agent).values()].map((tool) => tool.name)
+          const allNames = [...latest.root.resolveAll(agent).values()].map((tool) => tool.name).filter(isAllowed)
           const declared = declaredNamesFor(agent)
           snapshot = buildSnapshot({
             allNames,
@@ -1183,11 +1209,10 @@ export function apply(ctx, config = {}) {
         const agents = ctx.get && ctx.get('agents')
         const list = agents && typeof agents.list === 'function' ? (agents.list() || []) : []
         for (const agent of list) {
-          maybeLogSnapshot(agent)
           const root = rootFor(agent)
           if (root) {
             const total = root.resolveAll(agent).size
-            const declared = root.getAll(agent).length
+            const declared = declaredNamesFor(agent).size
             const key = `${total}/${declared}`
             if (lastToolsCounts.get(agent.id) !== key) {
               lastToolsCounts.set(agent.id, key)
