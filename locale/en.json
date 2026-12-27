@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "On-demand tools",
+    "description": "Keep the declared tool table fixed while dormant tools stay callable. A sidebar panel lists every tool by category, lets you check resident vs dormant, and writes the selection back to cordis.patch.yml."
+  }
+}

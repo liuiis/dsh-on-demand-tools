@@ -1,0 +1,58 @@
+# @liuiis/dsh-on-demand-tools — default bundle layer.
+#
+# Safe defaults: the plugin is enabled, but NOTHING is hidden until you configure
+# `dormant` (glob rules) or check tools in the sidebar panel. With `dormant` empty
+# the tool table is identical to not installing the plugin (apart from 3 meta tools).
+#
+# Put your overrides in the profile's cordis.patch.yml (same `id: on-demand-tools`),
+# or use the sidebar panel to pick resident / dormant tools and save.
+- insert:
+    - id: on-demand-tools
+      name: '@liuiis/dsh-on-demand-tools'
+      config:
+        enabled: true
+        directory: true
+        # Tools declared to the model every request (resident). Omit `pinned` to use the
+        # built-in default: common file / shell / search / interaction tools + subagent.
+        # pinned:
+        #   - read
+        #   - write
+        #   - edit
+        #   - pwsh
+        #   - skill
+        #   - ...
+        #
+        # Glob rules for tools kept hidden from the tool table but still callable through
+        # list_tools -> describe_tool -> run_tool. `pinned` wins over `dormant`.
+        # Example (adjust to the tools installed in YOUR profile):
+        # dormant:
+        #   - 'schedule_*'
+        #   - 'zotero_*'
+        #   - 'paper_*'
+        #   - 'anysearch_*'
+        #   - 'workflow'
+        #   - 'plugin_doctor'
+        #   - 'plugin_updates'
+        #   - 'plugin_snapshot'
+        #   - 'create_goal'
+        #   - 'update_goal'
+        #   - 'get_goal'
+        #   - 'reference_verify'
+        #   - 'save_paste'
+        #   - 'load_workspace_dependencies'
+        #   - 'subagent'
+        #   - 'subagent_fork'
+        #   - 'send_message'
+        #   - 'list_agents'
+        #   - 'wait_agent'
+        #   - 'list_subagent_models'
+        #   - 'document_*'
+        dormant: []
+        # Allow-list: null = no restriction; an array = only these names may be declared
+        # or called (meta tools are always added).
+        allow: null
+        # Presets that bring their own tool root (skip installing ours for them).
+        skipPresets:
+          - ptc
+        # Max characters returned to the model by one run_tool call / batch (default 8000).
+        maxResultChars: 8000

@@ -1,0 +1,68 @@
+{
+  "name": "@liuiis/dsh-on-demand-tools",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "main": "index.js",
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "description": "On-demand tool exposure for DeepSeek Harness: keeps the declared tool table fixed (prompt-cache friendly) while dormant tools stay callable through list_tools / describe_tool / run_tool; a sidebar panel lists tools by category and writes resident/dormant choices back to cordis.patch.yml.",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "tools",
+    "on-demand",
+    "deferred-tools",
+    "context-window",
+    "prompt-cache"
+  ],
+  "author": {
+    "name": "liuiis",
+    "url": "https://github.com/liuiis"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/liuiis/dsh-on-demand-tools.git"
+  },
+  "homepage": "https://github.com/liuiis/dsh-on-demand-tools#readme",
+  "bugs": {
+    "url": "https://github.com/liuiis/dsh-on-demand-tools/issues"
+  },
+  "scripts": {
+    "test": "node test/root.test.mjs && node test/execute-path.test.mjs && node test/features.test.mjs && node test/snapshot.test.mjs && node test/newcomer.test.mjs && node test/routes.test.mjs && node test/meta-tools.test.mjs"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "icon.svg",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  }
+}
